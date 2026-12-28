@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2027 플래너</title>
+<meta name="claude:search" content="연간 목표, 월별 목표, 하루 할 일을 적고 체크하는 모바일 플래너입니다. 월 화면에서 날짜별 달성률을 색으로 볼 수 있습니다. 학습플래너, 투두리스트와 비슷합니다.">
+<style>
+:root{--bg:#f3f6fb;--card:#fff;--ink:#182338;--sub:#67728a;--line:#dbe2ee;--pen:#2857d6;--on:#fff;--mark:#ffe45c;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10172a;--card:#182139;--ink:#e8edf8;--sub:#99a5bf;--line:#2c3756;--pen:#86a6ff;--on:#10172a;--mark:#6b5c10;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10172a;--card:#182139;--ink:#e8edf8;--sub:#99a5bf;--line:#2c3756;--pen:#86a6ff;--on:#10172a;--mark:#6b5c10;color-scheme:dark}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Apple SD Gothic Neo",sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;min-width:44px;min-height:44px}
+nav,.head,.row,.add{display:flex;align-items:center;gap:8px}
+nav button{flex:1;border-bottom:3px solid var(--line)}
+nav button[aria-selected=true]{border-color:var(--pen);font-weight:700}
+.head{justify-content:space-between;margin:12px 0}
+h1{font-size:22px;margin:0;text-align:center}
+#rate{color:var(--sub);margin:0 0 8px}
+ul{list-style:none;padding:0;margin:0;background:var(--card);border-radius:8px}
+li{border-bottom:1px solid var(--line);padding:2px 4px}
+li span{flex:1;overflow-wrap:anywhere}
+li input{width:22px;height:22px;margin:0 8px;accent-color:var(--pen)}
+.done span{background:linear-gradient(transparent 55%,var(--mark) 55%);color:var(--sub)}
+.del{color:var(--sub)}
+.add{margin:12px 0}
+.add input{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.add button,#carry{background:var(--pen);color:var(--on);border-radius:8px;padding:0 16px}
+#carry{width:100%;margin-bottom:12px}
+#grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:13px}
+#grid button{min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+#grid .some{background:var(--mark)}
+#grid .all{background:var(--pen);color:var(--on)}
+#status{font-size:13px;color:var(--sub)}
+[hidden]{display:none!important}
+textarea{flex:1;min-width:0;padding:10px;font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);resize:vertical}
+select{width:100%;min-height:44px;margin-bottom:12px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px}
+#upper{margin-bottom:16px;padding:8px;border:2px solid var(--pen);border-radius:10px}
+#upper h2{font-size:15px;margin:0 4px 4px}
+li.row{flex-wrap:wrap}
+progress{width:100%;height:8px;accent-color:var(--pen)}
+li small{color:var(--sub);width:100%;padding:0 8px 4px}
+</style>
+</head>
+<body>
+<main>
+<div id="login" hidden><h1>2027 플래너</h1>
+<div class="add"><input id="email" type="email" placeholder="이메일" autocomplete="username"></div>
+<div class="add"><input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password"><button id="loginBtn">로그인</button></div>
+<p id="msg"></p></div>
+<div id="app" hidden>
+<nav><button data-v="day">하루</button><button data-v="month">한 달</button><button data-v="year">1년</button></nav>
+<div class="head"><button id="prev" aria-label="이전">‹</button><h1 id="title"></h1><button id="next" aria-label="다음">›</button></div>
+<section id="upper"><h2 id="upTitle"></h2><ul id="upList"></ul></section>
+<p id="rate"></p>
+<ul id="list"></ul>
+<div class="add"><textarea id="text" rows="3"></textarea><button id="addBtn">추가</button></div>
+<select id="link" aria-label="연결할 1년 목표"></select>
+<button id="carry" hidden></button>
+<div id="grid"></div>
+<p id="status"></p>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+let view='day',date=new Date(),year=2027,db=null,uid=null,data={},subs={};
+const mKey=()=>date.getFullYear()+'-'+pad(date.getMonth()+1);
+const dKey=()=>mKey()+'-'+pad(date.getDate());
+const bucketOf=key=>key.length===4?'y'+key:key.slice(0,7);
+const goalYear=()=>view==='year'?year:Math.max(2027,date.getFullYear());
+const curKey=()=>view==='day'?dKey():view==='month'?mKey():String(year);
+const of=key=>(data[bucketOf(key)]||[]).filter(x=>x.key===key).sort((a,b)=>a.ts-b.ts);
+
+function sub(b){
+  if(subs[b]||!db)return;
+  subs[b]=db.collection('users/'+uid+'/'+b).onSnapshot(s=>{
+    data[b]=s.docs.map(d=>({id:d.id,...d.data()}));render();
+  },e=>{$('status').textContent='불러오기 실패: '+e.code});
+}
+function load(){
+  const y=goalYear();
+  sub(mKey());sub('y'+y);
+  for(let m=1;m<=12;m++)sub(y+'-'+pad(m));
+  render();
+}
+function save(item,remove){
+  const {id,...body}=item,ref=db.doc('users/'+uid+'/'+bucketOf(item.key)+'/'+id);
+  (remove?ref.delete():ref.set(body)).catch(e=>$('status').textContent='저장 실패: '+e.code);
+}
+function progress(goal){
+  const y=goal.key;let all=0,done=0;
+  for(let m=1;m<=12;m++)for(const x of of(y+'-'+pad(m)))if(x.goal===goal.id){all++;if(x.done)done++}
+  return{all,done,pct:all?Math.round(done/all*100):0};
+}
+function row(it){
+  const li=document.createElement('li');li.className='row'+(it.done?' done':'');
+  const c=document.createElement('input');c.type='checkbox';c.checked=it.done;c.onchange=()=>save({...it,done:c.checked});
+  const s=document.createElement('span');s.textContent=it.text;
+  const x=document.createElement('button');x.className='del';x.textContent='✕';x.setAttribute('aria-label','삭제');
+  x.onclick=()=>save(it,true);
+  li.append(c,s,x);
+  if(it.key.length===4){
+    const p=progress(it),bar=document.createElement('progress'),t=document.createElement('small');
+    bar.max=100;bar.value=p.pct;
+    t.textContent=p.all?`월 목표 ${p.done}/${p.all} 달성 (${p.pct}%)`:'연결된 월 목표 없음';
+    li.append(bar,t);
+  }
+  return li;
+}
+function render(){
+  const y=date.getFullYear(),m=date.getMonth(),key=curKey(),gy=String(goalYear());
+  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===view));
+  $('title').textContent=view==='day'?`${m+1}월 ${date.getDate()}일 (${'일월화수목금토'[date.getDay()]})`:view==='month'?`${y}년 ${m+1}월`:`${year}년`;
+  $('upper').hidden=view==='year';
+  if(view!=='year'){
+    const up=of(view==='day'?mKey():gy);
+    $('upTitle').textContent=(view==='day'?`${m+1}월 목표`:`${gy}년 목표`)+(up.length?'':' (아직 없음)');
+    $('upList').replaceChildren(...up.map(row));
+  }
+  const list=of(key),done=list.filter(x=>x.done).length;
+  const label=view==='day'?'오늘 할 일':view==='month'?'월 목표':'1년 목표';
+  $('rate').textContent=list.length?`${label} ${done}/${list.length} 완료`:`${label}가 아직 없어요`;
+  $('list').replaceChildren(...list.map(row));
+  $('text').placeholder=`${label} (한 줄에 하나씩)`;
+  const goals=of(gy),sel=$('link'),prev=sel.value;
+  sel.hidden=view!=='month';
+  sel.replaceChildren(new Option('1년 목표 연결 안 함',''),...goals.map(g=>new Option('연결: '+g.text,g.id)));
+  if(goals.some(g=>g.id===prev))sel.value=prev;
+  const old=view==='day'?(data[mKey()]||[]).filter(x=>!x.done&&x.key.length===10&&x.key<key):[];
+  $('carry').hidden=!old.length;
+  $('carry').textContent=`이번 달 밀린 일 ${old.length}개 여기로 옮기기`;
+  $('carry').onclick=()=>old.forEach(it=>save({...it,key}));
+  const g=$('grid');g.replaceChildren();g.hidden=view!=='month';
+  if(view!=='month')return;
+  for(const w of '일월화수목금토'){const e=document.createElement('div');e.textContent=w;g.append(e)}
+  for(let i=new Date(y,m,1).getDay();i>0;i--)g.append(document.createElement('div'));
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const t=of(mKey()+'-'+pad(d)),n=t.filter(x=>x.done).length;
+    const b=document.createElement('button');b.textContent=d;
+    b.className=t.length&&n===t.length?'all':n?'some':'';
+    b.onclick=()=>{date=new Date(y,m,d);view='day';load()};
+    g.append(b);
+  }
+}
+function add(){
+  const lines=$('text').value.split('\n').map(t=>t.trim()).filter(Boolean);
+  if(!lines.length||!db)return;
+  $('text').value='';
+  const key=curKey(),goal=view==='month'?$('link').value:'',now=Date.now();
+  lines.forEach((text,i)=>save({id:now.toString(36)+i+Math.random().toString(36).slice(2,6),key,text,done:false,ts:now+i,...(goal&&{goal})}));
+}
+function move(n){
+  if(view==='day')date.setDate(date.getDate()+n);
+  else if(view==='month')date=new Date(date.getFullYear(),date.getMonth()+n,1);
+  else year+=n;
+  load();
+}
+$('addBtn').onclick=add;
+$('prev').onclick=()=>move(-1);
+$('next').onclick=()=>move(1);
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;$('text').value='';load()});
+firebase.initializeApp({apiKey:"AIzaSyAenFOOrAzN9fr5Y_ZPwIXk9FQH3lTOEVY",authDomain:"yearplan-9d5ad.firebaseapp.com",projectId:"yearplan-9d5ad",appId:"1:851920563834:web:1e688949dd2a2a6735d5c3"});
+const auth=firebase.auth();
+auth.onAuthStateChanged(u=>{
+  $('login').hidden=!!u;$('app').hidden=!u;
+  Object.values(subs).forEach(f=>f());subs={};data={};
+  uid=u&&u.uid;db=u?firebase.firestore():null;
+  if(u)load();
+});
+$('loginBtn').onclick=()=>auth.signInWithEmailAndPassword($('email').value.trim(),$('pw').value)
+  .catch(e=>$('msg').textContent='로그인 실패: '+e.code);
+</script>
+</body>
+</html>
